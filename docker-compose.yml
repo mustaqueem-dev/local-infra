@@ -1,0 +1,103 @@
+version: '3.8'
+
+networks:
+  mq_microservices_net:
+    driver: bridge
+
+volumes:
+  postgres_auth_data:
+  mongo_todo_data:
+
+services:
+  # ==========================================
+  # DATABASES LAYER
+  # ==========================================
+  postgres-auth:
+    image: postgres:15-alpine
+    container_name: mq_postgres_auth
+    restart: always
+    environment:
+      POSTGRES_USER: mq_admin
+      POSTGRES_PASSWORD: mq_password
+      POSTGRES_DB: auth_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_auth_data:/var/lib/postgresql/data
+    networks:
+      - mq_microservices_net
+
+  mongo-todo:
+    image: mongo:6.0
+    container_name: mq_mongo_todo
+    restart: always
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: mq_admin
+      MONGO_INITDB_ROOT_PASSWORD: mq_password
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_todo_data:/data/db
+    networks:
+      - mq_microservices_net
+
+  # ==========================================
+  # APPLICATION MICROSERVICES LAYER
+  # ==========================================
+  auth-service:
+    build:
+      context: ../auth-service
+      dockerfile: Dockerfile
+    container_name: mq_auth_service
+    restart: always
+    ports:
+      - "4001:4001"
+    environment:
+      PORT: 4001
+      NODE_ENV: production
+      DATABASE_URL: postgres://mq_admin:mq_password@postgres-auth:5432/auth_db
+      JWT_SECRET: super_secret_mq_key_for_development
+    depends_on:
+      - postgres-auth
+    networks:
+      - mq_microservices_net
+
+  todo-service:
+    build:
+      context: ../todo-service
+      dockerfile: Dockerfile
+    container_name: mq_todo_service
+    restart: always
+    ports:
+      - "4002:4002"
+    environment:
+      PORT: 4002
+      NODE_ENV: production
+      MONGO_URI: mongodb://mq_admin:mq_password@mongo-todo:27017/todo_db?authSource=admin
+      JWT_SECRET: super_secret_mq_key_for_development
+    depends_on:
+      - mongo-todo
+    networks:
+      - mq_microservices_net
+
+  # ==========================================
+  # API GATEWAY LAYER
+  # ==========================================
+  api-gateway:
+    build:
+      context: ../api-gateway
+      dockerfile: Dockerfile
+    container_name: mq_api_gateway
+    restart: always
+    ports:
+      - "4000:4000"
+    environment:
+      PORT: 4000
+      NODE_ENV: production
+      AUTH_SERVICE_URL: http://auth-service:4001
+      TODO_SERVICE_URL: http://todo-service:4002
+    depends_on:
+      - auth-service
+      - todo-service
+    networks:
+      - mq_microservices_net
